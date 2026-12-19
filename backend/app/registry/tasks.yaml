@@ -1,0 +1,29 @@
+# Task registry: how each individual LLM call is made. Not used by the planner yet
+# (tier 0 = no LLM); these entries define the contracts for the LLM gateway.
+tasks:
+  explain_option:
+    version: 0.1.0
+    model_tier: 0            # template for now; tier 1 model later
+    output_schema: OptionExplanation
+    context: { needs: [trip_scores, comfort_facts], max_tokens: 800 }
+    cache: { cacheable: true, key: [trip_scores_hash, prompt_version] }
+    allowed_agents: [planner]
+    validators: [schema, numbers_match_scores]
+
+  extract_receipt:
+    version: 0.0.0
+    model_tier: 1
+    output_schema: TripRecord
+    context: { needs: [receipt_text], max_tokens: 1500 }
+    cache: { cacheable: true, key: [content_hash, prompt_version] }
+    allowed_agents: [mail-reader]
+    validators: [schema, location_in_city, fare_in_range]
+
+  extract_disruption:
+    version: 0.0.0
+    model_tier: 1
+    output_schema: DisruptionRecord
+    context: { needs: [article_text], max_tokens: 2000 }
+    cache: { cacheable: true, key: [content_hash, prompt_version] }
+    allowed_agents: [disruption-agent]
+    validators: [schema, location_in_city, valid_until_present]

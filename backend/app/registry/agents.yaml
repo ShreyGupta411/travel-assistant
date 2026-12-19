@@ -1,0 +1,51 @@
+# Agent registry: who may do what, with which tools and data, called by whom.
+agents:
+  planner:
+    version: 0.1.0
+    capabilities: [plan_trip]
+    tools: []
+    data_access: { profile: read_own_user }
+    allowed_callers: [app, proactive-scheduler]
+    budget: { max_llm_tokens_per_call: 0 }
+
+  context-agent:
+    version: 0.1.0
+    capabilities: [weather_context, time_rules, mode_vetoes]
+    tools: [weather_forecast]
+    data_access: {}
+    allowed_callers: [planner]
+    budget: { max_llm_tokens_per_call: 0 }
+
+  route-agent:
+    version: 0.1.0
+    capabilities: [route_candidates]
+    tools: [osrm, otp]
+    data_access: {}
+    allowed_callers: [planner]
+    budget: { max_llm_tokens_per_call: 0 }
+    fallback: route-agent-static
+
+  fare-agent:
+    version: 0.1.0
+    capabilities: [fare_estimate, group_fare_split]
+    tools: [fare_tables]
+    data_access: { receipts: read_own_user, fare_tables: read }
+    allowed_callers: [planner]
+    budget: { max_llm_tokens_per_call: 0 }
+    fallback: fare-agent-static
+
+  comfort-agent:
+    version: 0.1.0
+    capabilities: [comfort_score]
+    tools: [comfort_multipliers]
+    data_access: { comfort_preferences: read_own_user }
+    allowed_callers: [planner]
+    budget: { max_llm_tokens_per_call: 0 }
+
+  mail-reader:
+    version: 0.0.0          # not built yet
+    capabilities: [extract_receipt]
+    tools: [mailbox_imap]
+    data_access: { trips: propose_write_own_user }
+    allowed_callers: [ingest-worker]
+    budget: { max_llm_tokens_per_call: 1500 }

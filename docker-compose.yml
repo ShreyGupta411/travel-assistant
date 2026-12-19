@@ -1,0 +1,88 @@
+# Local stack for the travel assistant.
+# Core services start by default. Routing and transit start only with their profiles:
+#   docker compose up -d                       -> db, redis, minio, api
+#   docker compose --profile routing up -d     -> + OSRM (car, foot, two-wheeler)
+#   docker compose --profile transit up -d     -> + OpenTripPlanner
+# Memory limits are sized for a 24 GB Mac with ~14 GB given to Docker.
+
+services:
+  db:
+    image: timescale/timescaledb-ha:pg16   # Postgres 16 + TimescaleDB + PostGIS + pgvector
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-travel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-travel}
+      POSTGRES_DB: ${POSTGRES_DB:-travel}
+    ports: ["5432:5432"]
+    volumes:
+      - dbdata:/home/postgres/pgdata
+      - ./infra/db/init:/docker-entrypoint-initdb.d:ro
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-travel}"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    mem_limit: 256m
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minio12345}
+    ports: ["9000:9000", "9001:9001"]
+    volumes: [miniodata:/data]
+    mem_limit: 512m
+
+  api:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-travel}:${POSTGRES_PASSWORD:-travel}@db:5432/${POSTGRES_DB:-travel}
+      REDIS_URL: redis://redis:6379/0
+    ports: ["8000:8000"]
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+    mem_limit: 1536m
+
+  osrm-car:
+    profiles: [routing]
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    command: osrm-routed --algorithm mld /data/car/delhi.osrm
+    volumes: [./infra/osrm/data:/data:ro]
+    ports: ["5001:5000"]
+    mem_limit: 1g
+
+  osrm-foot:
+    profiles: [routing]
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    command: osrm-routed --algorithm mld /data/foot/delhi.osrm
+    volumes: [./infra/osrm/data:/data:ro]
+    ports: ["5002:5000"]
+    mem_limit: 1g
+
+  osrm-twowheeler:
+    profiles: [routing]
+    image: ghcr.io/project-osrm/osrm-backend:latest
+    command: osrm-routed --algorithm mld /data/twowheeler/delhi.osrm
+    volumes: [./infra/osrm/data:/data:ro]
+    ports: ["5003:5000"]
+    mem_limit: 1g
+
+  otp:
+    profiles: [transit]
+    image: opentripplanner/opentripplanner:latest
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xmx4g"
+    command: --load --serve
+    volumes: [./infra/otp/data:/var/opentripplanner]
+    ports: ["8080:8080"]
+    mem_limit: 5g
+
+volumes:
+  dbdata:
+  miniodata:

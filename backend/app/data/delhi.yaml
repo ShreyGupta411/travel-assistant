@@ -1,0 +1,77 @@
+# Static data for Delhi.
+# !! PLACEHOLDER VALUES !! Every number below must be checked against the official source
+# (DMRC fare chart, DTC fares, Delhi Transport Department notified tariffs) and receipt
+# history before real users see results. Each table records its source and effective date.
+
+meta:
+  city: delhi
+  version: 0.1.0-placeholder
+  effective_date: null
+
+# Time slots, local time (Asia/Kolkata), [start_hour, end_hour)
+time_slots:
+  morning_peak: [8, 11]
+  evening_peak: [17, 21]
+  night: [22, 6]          # wraps past midnight
+  # every other hour is offpeak
+
+# Average speeds in km/h by slot, with the +/- spread used for estimate ranges.
+speeds:
+  road:            { morning_peak: 18, evening_peak: 16, offpeak: 26, night: 38 }
+  road_spread:     { morning_peak: 0.30, evening_peak: 0.30, offpeak: 0.15, night: 0.10 }
+  twowheeler_factor: { morning_peak: 1.3, evening_peak: 1.3, offpeak: 1.15, night: 1.05 }
+  bus:             { morning_peak: 13, evening_peak: 12, offpeak: 18, night: 24 }
+  metro: 32
+  metro_spread: 0.10
+  walk: 4.5
+
+# Waiting time before the vehicle arrives, minutes [low, high]
+wait_min:
+  metro: [2, 6]
+  bus: [5, 15]
+  auto: [2, 8]
+  cab: [3, 10]
+  bike_taxi: [2, 6]
+
+road_detour_factor: 1.35   # straight-line to road distance, used when OSRM is not running
+
+# Vehicle capacity (people per vehicle) for group cost splitting
+capacity: { auto: 3, cab: 4, bike_taxi: 1 }
+
+fares:
+  source: "PLACEHOLDER - replace with official charts and receipt averages"
+  metro_slabs_km:        # [upper bound km, fare INR]; last slab open-ended
+    - [2, 11]
+    - [5, 21]
+    - [12, 32]
+    - [21, 43]
+    - [32, 54]
+    - [999, 64]
+  bus: { non_ac: [[4, 5], [10, 10], [999, 15]], ac: [[4, 10], [10, 15], [999, 25]] }
+  auto: { base: 30, base_km: 1.5, per_km: 11, night_multiplier: 1.25, spread: 0.10 }
+  cab:  { base: 50, per_km: 18, spread_low: 0.9, spread_high: 1.4 }       # surge pushes the top end
+  bike_taxi: { base: 25, per_km: 8, spread_low: 0.9, spread_high: 1.3 }
+
+# Default base comfort per mode (0..1); users personalise this in their 2nd or 3rd session.
+base_comfort: { metro: 0.80, cab: 0.90, auto: 0.60, bike_taxi: 0.55, bus: 0.50, walk: 0.60 }
+
+# Context multipliers per mode; 0 = veto. Walk multipliers apply only to walk legs over 5 min.
+comfort_multipliers:
+  raining:     { bike_taxi: 0.0, auto: 0.8, walk: 0.5, bus: 0.8, cab: 1.0, metro: 1.0 }
+  heat:        { bike_taxi: 0.6, auto: 0.7, walk: 0.6, bus: 0.6, cab: 1.0, metro: 1.0 }
+  cold_night:  { bike_taxi: 0.5, auto: 0.8, walk: 0.8, bus: 0.9, cab: 1.0, metro: 1.0 }
+  late_night:  { bike_taxi: 0.6, auto: 0.8, walk: 0.6, bus: 0.8, cab: 1.0, metro: 1.0 }
+  poor_air:    { bike_taxi: 0.5, auto: 0.7, walk: 0.6, bus: 0.8, cab: 1.0, metro: 1.0 }
+
+thresholds: { heat_c: 38, cold_c: 10, poor_aqi: 300 }
+
+# Service hours: modes unavailable outside these local hours [open, close)
+service_hours:
+  metro: [6, 23]
+  bus: [5, 23]
+
+# Heuristic metro trip shape until OpenTripPlanner is connected
+metro_heuristic:
+  min_trip_km: 5
+  access_km: 1.2         # first and last mile, each
+  rail_share: 0.9        # share of road distance covered by rail
