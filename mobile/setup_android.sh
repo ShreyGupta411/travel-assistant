@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 flutter create --platforms=android --org com.travelassistant --project-name travel_assistant .
+rm -f test/widget_test.dart  # template counter test; not used by this app
 flutter pub get
 
 DEBUG_MANIFEST="android/app/src/debug/AndroidManifest.xml"
