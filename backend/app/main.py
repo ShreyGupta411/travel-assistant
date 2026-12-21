@@ -1,9 +1,10 @@
 """HTTP API. The OpenAPI spec at /openapi.json is what the Flutter client is generated from."""
 from __future__ import annotations
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+from app import places as place_search
 from app.config import settings
 from app.core.envelope import Envelope
 from app.core.schemas import PlanResponse, TripRequest
@@ -13,19 +14,6 @@ from app.registry.registry import RegistryError
 app = FastAPI(title="Travel assistant API", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
-# Sample Delhi places for testing (approximate coordinates).
-PLACES = [
-    {"name": "Connaught Place", "lat": 28.6315, "lng": 77.2167},
-    {"name": "IGI Airport T3", "lat": 28.5562, "lng": 77.1000},
-    {"name": "Dwarka Sector 21", "lat": 28.5523, "lng": 77.0583},
-    {"name": "Noida Sector 18", "lat": 28.5708, "lng": 77.3261},
-    {"name": "Cyber City, Gurugram", "lat": 28.4950, "lng": 77.0890},
-    {"name": "Hauz Khas", "lat": 28.5494, "lng": 77.2001},
-    {"name": "Karol Bagh", "lat": 28.6519, "lng": 77.1909},
-    {"name": "Nehru Place", "lat": 28.5491, "lng": 77.2533},
-]
-
-
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "data_mode": settings.data_mode, "city": settings.city}
@@ -33,7 +21,14 @@ def health() -> dict:
 
 @app.get("/v1/places")
 def places() -> list[dict]:
-    return PLACES
+    """Saved places shown before the user types (samples until user accounts exist)."""
+    return place_search.SAVED
+
+
+@app.get("/v1/places/search")
+def search_places(q: str = Query(min_length=2, max_length=100)) -> list[dict]:
+    """Saved places and OpenStreetMap places in Delhi NCR matching the text, best first."""
+    return place_search.search(q)
 
 
 @app.post("/v1/plan", response_model=PlanResponse)

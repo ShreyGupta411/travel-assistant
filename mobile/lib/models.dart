@@ -3,10 +3,12 @@ class Place {
   final String name;
   final double lat;
   final double lng;
-  const Place(this.name, this.lat, this.lng);
+  final String detail; // area and city for search results, e.g. "Connaught Place, New Delhi"
+  const Place(this.name, this.lat, this.lng, {this.detail = ''});
 
-  factory Place.fromJson(Map<String, dynamic> j) =>
-      Place(j['name'] as String, (j['lat'] as num).toDouble(), (j['lng'] as num).toDouble());
+  factory Place.fromJson(Map<String, dynamic> j) => Place(
+      j['name'] as String, (j['lat'] as num).toDouble(), (j['lng'] as num).toDouble(),
+      detail: j['detail'] as String? ?? '');
 
   Map<String, dynamic> toPoint() => {'lat': lat, 'lng': lng};
 }

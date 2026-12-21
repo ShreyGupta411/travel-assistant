@@ -16,4 +16,8 @@ Build the graph once (about 30 s and a 5 GB heap; stop OSRM first if Docker has 
     docker run --rm -e JAVA_TOOL_OPTIONS=-Xmx5g -v "$PWD/infra/otp/data:/var/opentripplanner" opentripplanner/opentripplanner:2.10.0 --build --save
 
 Then serve it with `docker compose --profile transit up -d` (uses a 4 GB heap).
+
+**Refreshing the feeds:** run `infra/otp/refresh.sh`. It downloads the feeds, stops OTP, rebuilds the
+graph, restarts OTP, then reruns `infra/geocoder/export_names.sh` so place search knows the current
+metro stations. Then set `TRANSIT_DATA_AS_OF` in `.env` from `data/gtfs.as_of` and restart the backend.
 Until OTP is running, the backend uses heuristic metro and bus legs, labelled as estimates.

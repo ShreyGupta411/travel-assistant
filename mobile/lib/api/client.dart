@@ -29,6 +29,15 @@ class ApiClient {
     return list.map((p) => Place.fromJson(p as Map<String, dynamic>)).toList();
   }
 
+  /// Saved places and OpenStreetMap places in Delhi NCR matching [query] (at least 2 characters).
+  Future<List<Place>> searchPlaces(String query) async {
+    final uri = Uri.parse('$baseUrl/v1/places/search').replace(queryParameters: {'q': query});
+    final r = await _http.get(uri, headers: _headers).timeout(const Duration(seconds: 6));
+    _check(r);
+    final list = jsonDecode(utf8.decode(r.bodyBytes)) as List;
+    return list.map((p) => Place.fromJson(p as Map<String, dynamic>)).toList();
+  }
+
   Future<PlanResult> plan(Map<String, dynamic> request) async {
     final r = await _http
         .post(Uri.parse('$baseUrl/v1/plan'), headers: _headers, body: jsonEncode(request))

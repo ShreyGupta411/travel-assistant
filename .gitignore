@@ -9,3 +9,6 @@ infra/osm/*.osm.pbf
 infra/osrm/data/
 infra/otp/data/*
 !infra/otp/data/*.json
+
+# Place-name index for fuzzy search (rebuilt from infra/geocoder/export_names.sh)
+infra/geocoder/names.tsv

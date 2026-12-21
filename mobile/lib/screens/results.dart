@@ -11,7 +11,11 @@ class ResultsScreen extends StatelessWidget {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(title: const Text('Alternatives')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+      // An explicit padding replaces the safe-area padding ListView would add, so add the system
+      // navigation bar back in: Android draws apps edge-to-edge, behind the bar.
+      body: ListView(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom),
+          children: [
         if (result.notice != null)
           Card(
             color: theme.colorScheme.secondaryContainer,

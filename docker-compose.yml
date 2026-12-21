@@ -3,6 +3,7 @@
 #   docker compose up -d                       -> db, redis, minio, api
 #   docker compose --profile routing up -d     -> + OSRM (car, foot, two-wheeler)
 #   docker compose --profile transit up -d     -> + OpenTripPlanner
+#   docker compose --profile geocoding up -d   -> + Nominatim place search
 # Memory limits are sized for a 24 GB Mac with ~14 GB given to Docker.
 
 services:
@@ -48,6 +49,10 @@ services:
       OSRM_FOOT_URL: http://osrm-foot:5000
       OSRM_TWOWHEELER_URL: http://osrm-twowheeler:5000
       OTP_URL: http://otp:8080
+      GEOCODER_URL: http://geocoder:8080
+      PLACE_NAMES_PATH: /geocoder/names.tsv
+    volumes:
+      - ./infra/geocoder:/geocoder:ro
     ports: ["8000:8000"]
     depends_on:
       db: { condition: service_healthy }
@@ -88,6 +93,25 @@ services:
     ports: ["8080:8080"]
     mem_limit: 5g
 
+  # Place search (geocoding) on the same Delhi NCR extract. The first start imports the map into
+  # its own Postgres (about 10-20 min); later starts reuse the volume. No replication: refresh by
+  # re-running infra/osm/fetch.sh and recreating the volume.
+  geocoder:
+    profiles: [geocoding]
+    image: mediagis/nominatim:5.3.3
+    environment:
+      PBF_PATH: /osm/delhi-ncr.osm.pbf
+      IMPORT_STYLE: full
+      NOMINATIM_PASSWORD: ${NOMINATIM_PASSWORD:-nominatim}
+      THREADS: 6
+    volumes:
+      - ./infra/osm:/osm:ro
+      - geocoderdata:/var/lib/postgresql/16/main
+    shm_size: 1g
+    ports: ["8088:8080"]
+    mem_limit: 3g
+
 volumes:
   dbdata:
   miniodata:
+  geocoderdata:

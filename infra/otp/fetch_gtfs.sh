@@ -43,3 +43,4 @@ for f in dmrc dtc; do
 done
 echo "$(date -u +%Y-%m-%d) dmrc=$DMRC_URL dtc=$DTC_URL" > gtfs.as_of
 ls -l dmrc-gtfs.zip dtc-gtfs.zip
+echo "next: rebuild the OTP graph and the search name list; infra/otp/refresh.sh does all of it"

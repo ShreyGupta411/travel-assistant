@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api/client.dart';
 import '../models.dart';
+import 'place_search.dart';
 import 'results.dart';
 
 const _modes = ['cab', 'auto', 'bike_taxi', 'metro', 'bus'];
@@ -76,7 +77,7 @@ class _TripRequestScreenState extends State<TripRequestScreen> {
       _formError = 'Choose both places.';
       return null;
     }
-    if (_from!.name == _to!.name) {
+    if (_from!.lat == _to!.lat && _from!.lng == _to!.lng) {
       _formError = 'Origin and destination must be different.';
       return null;
     }
@@ -121,12 +122,32 @@ class _TripRequestScreenState extends State<TripRequestScreen> {
     }
   }
 
-  DropdownButtonFormField<Place> _placeField(String label, Place? value, ValueChanged<Place?> onChanged) {
-    return DropdownButtonFormField<Place>(
-      value: value,
-      decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-      items: _places.map((p) => DropdownMenuItem(value: p, child: Text(p.name))).toList(),
-      onChanged: (p) => setState(() => onChanged(p)),
+  /// Tappable field that opens place search; shows the chosen place's name and area.
+  Widget _placeField(String label, Place? value, ValueChanged<Place> onChanged) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(4),
+      onTap: () async {
+        final picked = await Navigator.of(context).push<Place>(MaterialPageRoute(
+            builder: (_) => PlaceSearchScreen(
+                title: label == 'From' ? 'Search starting point' : 'Search destination',
+                api: _api,
+                saved: _places)));
+        if (picked != null) setState(() => onChanged(picked));
+      },
+      child: InputDecorator(
+        decoration: InputDecoration(
+            labelText: label,
+            border: const OutlineInputBorder(),
+            suffixIcon: const Icon(Icons.search)),
+        child: value == null
+            ? Text('Search a place', style: TextStyle(color: Theme.of(context).hintColor))
+            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(value.name, overflow: TextOverflow.ellipsis),
+                if (value.detail.isNotEmpty && value.detail != 'Saved place')
+                  Text(value.detail,
+                      overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
+              ]),
+      ),
     );
   }
 
@@ -150,7 +171,11 @@ class _TripRequestScreenState extends State<TripRequestScreen> {
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Find a better route')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+      // An explicit padding replaces the safe-area padding ListView would add, so add the system
+      // navigation bar back in: Android draws apps edge-to-edge, behind the bar.
+      body: ListView(
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom),
+          children: [
         _placeField('From', _from, (p) => _from = p),
         const SizedBox(height: 12),
         _placeField('To', _to, (p) => _to = p),
