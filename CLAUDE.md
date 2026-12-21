@@ -48,7 +48,7 @@ mail reader, compliance, decisions): @docs/concept.md
 Built and tested:
 - `backend/`: staged planner (context → candidates → static estimates → optimistic pruning → Pareto ranking
   → trade-off text), weather and time vetoes, group cost split, arrive-by leave-by times, closest misses,
-  registry enforcement. 18 pytest tests pass.
+  registry enforcement. 23 pytest tests pass.
 - `mobile/`: Flutter trip form and results screen. Not yet compiled anywhere: first build happens on the Mac.
 - `infra/`: docker-compose with profiles (`routing`, `transit`), DB schema with RLS, OSRM prepare script.
 
@@ -61,6 +61,11 @@ Known gaps:
   DTC via the Mobility Database). Leg times use OTP scheduled minutes plus the city wait table; one metro fare per
   journey across interchanges. If OTP is unset or down, the heuristic metro and bus legs are used.
   DMRC timetables date from 2023 (calendar extended by us); NCRTC Rapid Rail is not loaded.
+  Mixed journeys: metro part of the way, then bike taxi, auto or cab from the station along the line that
+  gives the lowest rough time (pessimistic road speed); built in `transit._mixed`, priced like any candidate.
+  With wide placeholder road ranges, the tie rule often ranks these (and direct bike taxi) below all-metro.
+- Place search (`app/places.py`, `GET /v1/places/search`): saved places, then metro stations and bus stops
+  from OTP, then a self-hosted Nominatim (compose profile `geocoding`, `GEOCODER_URL`) on the same NCR extract.
 - Not built: disruption overlay (stage 3), live refinement (stage 4), relaxed retries, mail reader,
   user accounts and DB access layer, LLM gateway, cold-start travel-time defaults beyond the YAML.
 

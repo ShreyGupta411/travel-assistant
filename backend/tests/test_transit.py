@@ -119,3 +119,31 @@ def test_otp_down_falls_back_to_heuristic(monkeypatch):
     cands, _ = route.candidates(req, ctx, data)
     ids = {c.id for c in cands}
     assert {"metro_walk", "bus"} <= ids
+
+
+def test_metro_then_bike_taxi_leaves_at_the_best_station():
+    # Gurgaon -> Noida: walk 1.4 km, Yellow line IFFCO Chowk -> INA through Saket and AIIMS.
+    yellow = _leg("SUBWAY", 30.0, 40, "IFFCO Chowk", "Dilli Haat - INA", "Y", "YELLOW_Samaypur Badli to Huda City Centre", t=(3.0, 3.0))
+    yellow["startTime"] = 0
+    yellow["intermediatePlaces"] = [
+        {"name": "Saket", "lat": 1.0, "lon": 1.0, "arrivalTime": 20 * 60000},
+        {"name": "AIIMS", "lat": 2.0, "lon": 2.0, "arrivalTime": 32 * 60000},
+    ]
+    walk = _leg("WALK", 1.4, 18, "Origin", "IFFCO Chowk")
+    walk["startTime"] = 0
+    it = {"legs": [walk, yellow, _leg("WALK", 6.0, 80, "Dilli Haat - INA", "Destination")]}
+    road = {1.0: 25.0, 2.0: 12.0, 3.0: 11.0}                  # km to the destination from Saket, AIIMS, INA
+
+    def road_km(points, to, mode):
+        return [road.get(p.lat, 99.0) for p in points]
+
+    out = transit._mixed(it, HAUZ_KHAS, NOIDA, [Mode.bike_taxi], road_km, lambda km, mode: km * 2.5)
+    (_, legs), = out
+    assert [l.mode for l in legs] == [Mode.walk, Mode.metro, Mode.bike_taxi], "a 1.4 km walk is kept"
+    # Saket 20 + 62.5, AIIMS 32 + 30, INA 40 + 27.5: getting off at AIIMS wins by a little.
+    assert legs[1].to_name == "AIIMS" and legs[1].scheduled_min == 32 and legs[1].distance_km == 24.0
+    assert legs[2].from_name == "AIIMS" and legs[2].distance_km == 12.0
+    assert transit._label(legs) == "Walk + Metro (Yellow line) + Bike taxi"
+
+    road[1.0] = road[2.0] = road[3.0] = 2.0                # every stop is close: nothing to do
+    assert transit._mixed(it, HAUZ_KHAS, NOIDA, [Mode.bike_taxi], road_km, lambda km, mode: km * 2.5) == []

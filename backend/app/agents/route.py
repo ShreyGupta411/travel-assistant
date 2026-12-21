@@ -56,6 +56,35 @@ def road_distance_km(a: Point, b: Point, data: dict[str, Any], osrm_url: str = "
     return km, Provenance(source="straight-line x detour factor", confidence="inferred")
 
 
+def road_distances_km(points: list[Point], to: Point, data: dict[str, Any], profile: str = "car") -> list[float]:
+    """Road distances from many points to one, in a single OSRM table call; any distance OSRM
+    cannot give falls back to straight-line x detour factor."""
+    fallback = [haversine_km(p, to) * data["road_detour_factor"] for p in points]
+    url = _osrm_url(profile)
+    if not url or not points:
+        return fallback
+    coords = ";".join(f"{p.lng},{p.lat}" for p in [*points, to])
+    try:
+        r = httpx.get(f"{url}/table/v1/{profile}/{coords}", timeout=1.5, params={
+            "sources": ";".join(str(i) for i in range(len(points))),
+            "destinations": str(len(points)), "annotations": "distance"})
+        r.raise_for_status()
+        rows = r.json()["distances"]
+        return [row[0] / 1000 if row and row[0] is not None else fb for row, fb in zip(rows, fallback)]
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+        return fallback
+
+
+def rough_road_min(km: float, mode: Mode, ctx: TripContext, data: dict[str, Any]) -> float:
+    """Pessimistic road time with waiting, only for choosing where to leave the metro: road times
+    vary more than metro times, so a near-tie goes to staying on the train. The estimates agent
+    works out the real ranges later."""
+    sp = data["speeds"]
+    speed = sp["road"][ctx.slot] * (sp["twowheeler_factor"][ctx.slot] if mode == Mode.bike_taxi else 1)
+    wait = data["wait_min"][mode.value]
+    return km / speed * 60 * (1 + sp["road_spread"][ctx.slot]) + wait[1]
+
+
 def _leg(mode: Mode, km: float, heuristic: bool = False) -> Leg:
     return Leg(mode=mode, distance_km=round(km, 2), time_min=ZERO, heuristic=heuristic)
 
@@ -87,10 +116,12 @@ def candidates(req: TripRequest, ctx: TripContext, data: dict[str, Any]) -> tupl
 
     arrive_by = req.time_mode == TimeMode.arrive_by and req.time is not None
     when = (req.time if req.time.tzinfo else req.time.replace(tzinfo=TZ)).astimezone(TZ) if arrive_by else ctx.when
+    road_modes = [m for m in (Mode.bike_taxi, Mode.auto, Mode.cab) if allowed(m)]
     routed = transit.candidates(
         req.origin, req.destination, when, arrive_by,
-        allow_metro=allowed(Mode.metro), allow_bus=allowed(Mode.bus), allow_auto=allowed(Mode.auto),
-        road_km=lambda a, b: road_distance_km(a, b, data, profile="car")[0])
+        allow_metro=allowed(Mode.metro), allow_bus=allowed(Mode.bus), road_modes=road_modes,
+        road_km=lambda pts, to, mode: road_distances_km(pts, to, data, PROFILE_FOR_MODE[mode]),
+        road_min=lambda km, mode: rough_road_min(km, mode, ctx, data))
     if routed:
         out.extend(routed)
     else:
