@@ -16,6 +16,8 @@ def leg_time(leg: Leg, ctx: TripContext, data: dict[str, Any]) -> Range:
     sp = data["speeds"]
     slot = ctx.slot
     km = leg.distance_km
+    if leg.scheduled_min is not None and leg.mode in (Mode.walk, Mode.metro, Mode.bus):
+        return _scheduled_time(leg, slot, data)
     if leg.mode == Mode.walk:
         t = km / sp["walk"] * 60
         return Range(low=t * 0.95, high=t * 1.1)
@@ -36,6 +38,43 @@ def leg_time(leg: Leg, ctx: TripContext, data: dict[str, Any]) -> Range:
         base = Range(low=t * (1 - s), high=t * (1 + s))
     w = data["wait_min"][leg.mode.value]
     return base + Range(low=w[0], high=w[1])
+
+
+def _scheduled_time(leg: Leg, slot: str, data: dict[str, Any]) -> Range:
+    """Time for a leg routed on timetables (OpenTripPlanner). Timetables say nothing about traffic
+    or crowding, so buses keep the road spread for the slot; waiting comes from the city table
+    because published headways are older than the service actually run."""
+    sp = data["speeds"]
+    t = leg.scheduled_min or 0.0
+    if leg.mode == Mode.walk:
+        return Range(low=t * 0.95, high=t * 1.1)
+    s = sp["metro_spread"] if leg.mode == Mode.metro else sp["road_spread"][slot]
+    w = data["wait_min"][leg.mode.value]
+    return Range(low=t * (1 - s), high=t * (1 + s)) + Range(low=w[0], high=w[1])
+
+
+def _one_metro_fare(legs: list[Leg], data: dict[str, Any]) -> list[Leg]:
+    """An interchange inside the metro is one journey: charge the slab for the total metro distance
+    once, on the first metro leg of each unbroken run of metro legs (walks between lines included)."""
+    out, run_start, run_km = list(legs), None, 0.0
+
+    def close() -> None:
+        if run_start is not None:
+            v = _slab(run_km, data["fares"]["metro_slabs_km"])
+            out[run_start] = out[run_start].model_copy(update={"cost": Range(low=v, high=v)})
+
+    for i, leg in enumerate(legs):
+        if leg.mode == Mode.metro:
+            if run_start is None:
+                run_start, run_km = i, 0.0
+            else:
+                out[i] = leg.model_copy(update={"cost": Range(low=0, high=0)})
+            run_km += leg.distance_km
+        elif leg.mode != Mode.walk:
+            close()
+            run_start = None
+    close()
+    return out
 
 
 # ---------- fare ----------
@@ -96,6 +135,7 @@ def enrich(c: Candidate, ctx: TripContext, data: dict[str, Any], group_size: int
         leg = leg.model_copy(update={"cost": leg_cost(leg, ctx, data),
                                      "comfort": leg_comfort(leg, ctx, data, base_comfort)})
         legs.append(leg)
+    legs = _one_metro_fare(legs, data)
 
     time = Range(low=0, high=0)
     group = Range(low=0, high=0)
@@ -120,6 +160,7 @@ def enrich(c: Candidate, ctx: TripContext, data: dict[str, Any], group_size: int
         "provenance": c.provenance + [
             Provenance(source=data["fares"]["source"], confidence="inferred",
                        as_of=data["meta"]["effective_date"]),
-            Provenance(source="static speed profiles", confidence="inferred"),
+            Provenance(source="timetables (OpenTripPlanner) + static waits" if any(
+                l.scheduled_min is not None for l in legs) else "static speed profiles", confidence="inferred"),
         ],
     })

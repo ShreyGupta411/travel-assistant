@@ -19,6 +19,10 @@ class Settings:
     osrm_foot_url: str = os.getenv("OSRM_FOOT_URL", "")
     osrm_twowheeler_url: str = os.getenv("OSRM_TWOWHEELER_URL", "")
     otp_url: str = os.getenv("OTP_URL", "")
+    # Date of the OpenStreetMap extract the OSRM graphs were built from, shown in provenance.
+    routing_data_as_of: str = os.getenv("ROUTING_DATA_AS_OF", "")
+    # Date the GTFS feeds behind OpenTripPlanner were fetched (infra/otp/data/gtfs.as_of).
+    transit_data_as_of: str = os.getenv("TRANSIT_DATA_AS_OF", "")
     database_url: str = os.getenv("DATABASE_URL", "")
     redis_url: str = os.getenv("REDIS_URL", "")
     timezone: str = "Asia/Kolkata"

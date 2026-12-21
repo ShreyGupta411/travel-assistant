@@ -48,21 +48,27 @@ mail reader, compliance, decisions): @docs/concept.md
 Built and tested:
 - `backend/`: staged planner (context → candidates → static estimates → optimistic pruning → Pareto ranking
   → trade-off text), weather and time vetoes, group cost split, arrive-by leave-by times, closest misses,
-  registry enforcement. 10 pytest tests pass.
+  registry enforcement. 18 pytest tests pass.
 - `mobile/`: Flutter trip form and results screen. Not yet compiled anywhere: first build happens on the Mac.
 - `infra/`: docker-compose with profiles (`routing`, `transit`), DB schema with RLS, OSRM prepare script.
 
 Known gaps:
 - All fares and speeds in `backend/app/data/delhi.yaml` are PLACEHOLDERS; replace with official sources.
-- Without OSRM, distances are straight-line × 1.35. Metro and bus legs are heuristic until OTP is connected.
+- OSRM runs locally (car, foot, two-wheeler on the car graph) from `infra/osm/fetch.sh` + `infra/osrm/prepare.sh`;
+  without it, distances fall back to straight-line × 1.35. The OSM extract merges Geofabrik Northern + Central
+  zones: Noida and Ghaziabad are in Central.
+- Metro and bus journeys come from OTP 2.10 (`app/agents/transit.py`; GTFS from `infra/otp/fetch_gtfs.sh`: DMRC +
+  DTC via the Mobility Database). Leg times use OTP scheduled minutes plus the city wait table; one metro fare per
+  journey across interchanges. If OTP is unset or down, the heuristic metro and bus legs are used.
+  DMRC timetables date from 2023 (calendar extended by us); NCRTC Rapid Rail is not loaded.
 - Not built: disruption overlay (stage 3), live refinement (stage 4), relaxed retries, mail reader,
   user accounts and DB access layer, LLM gateway, cold-start travel-time defaults beyond the YAML.
 
 ## Suggested next steps
 
 1. Get `flutter run` working on the Android phone; fix any compile errors.
-2. Run OSRM on a Delhi NCR extract and set `OSRM_CAR_URL`; add OSRM foot and two-wheeler distances per leg.
-3. Connect OpenTripPlanner and replace the heuristic metro and bus legs.
+2. ~~Run OSRM on a Delhi NCR extract; per-mode OSRM distances~~ (done 2026-12-21). Tune a real two-wheeler profile later.
+3. ~~Connect OpenTripPlanner and replace the heuristic metro and bus legs~~ (done 2026-12-21). Next: newer DMRC data, NCRTC.
 4. Replace placeholder fares with official DMRC, DTC and auto tariff data (versioned, with source and date).
 5. Add the database layer (users, saved places, comfort preferences, settings) with RLS.
 6. Build the mail reader (forwarding mailbox → templates for Rapido, Uber, Ola → trip records).
