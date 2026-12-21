@@ -132,7 +132,8 @@ def test_metro_then_bike_taxi_leaves_at_the_best_station():
     walk = _leg("WALK", 1.4, 18, "Origin", "IFFCO Chowk")
     walk["startTime"] = 0
     it = {"legs": [walk, yellow, _leg("WALK", 6.0, 80, "Dilli Haat - INA", "Destination")]}
-    road = {1.0: 25.0, 2.0: 12.0, 3.0: 11.0}                  # km to the destination from Saket, AIIMS, INA
+    road = {1.0: 25.0, 2.0: 12.0, 3.0: 11.0, HAUZ_KHAS.lat: 33.0}  # km to the destination from Saket,
+                                                                  # AIIMS, INA and the origin
 
     def road_km(points, to, mode):
         return [road.get(p.lat, 99.0) for p in points]
@@ -146,4 +147,6 @@ def test_metro_then_bike_taxi_leaves_at_the_best_station():
     assert transit._label(legs) == "Walk + Metro (Yellow line) + Bike taxi"
 
     road[1.0] = road[2.0] = road[3.0] = 2.0                # every stop is close: nothing to do
+    assert transit._mixed(it, HAUZ_KHAS, NOIDA, [Mode.bike_taxi], road_km, lambda km, mode: km * 2.5) == []
+    road.update({1.0: 4.3, 2.0: 4.5, 3.0: 4.4, HAUZ_KHAS.lat: 4.2})   # short trip: the metro saves no road
     assert transit._mixed(it, HAUZ_KHAS, NOIDA, [Mode.bike_taxi], road_km, lambda km, mode: km * 2.5) == []

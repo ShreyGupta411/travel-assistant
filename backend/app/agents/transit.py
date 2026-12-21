@@ -25,6 +25,8 @@ TRANSFER_PENALTY_S = 600      # OTP cost per change, so it prefers fewer changes
 MAX_VEHICLE_LEGS = 3          # journeys with more boardings than this are not offered
 MIN_EGRESS_KM = 3.0           # getting off for a road vehicle only makes sense this far from the end;
                               # shorter last miles are the auto variant's job
+MAX_EGRESS_SHARE = 0.7        # the road leg must be at most this share of the direct road trip,
+                              # or the metro part is not saving any road distance
 VEHICLE_ACCESS_MIN_KM = 2.0   # in a metro + road journey, a walk to the first station longer than this
                               # is replaced by the same road vehicle
 ROAD_NAMES = {Mode.auto: "Auto", Mode.bike_taxi: "Bike taxi", Mode.cab: "Cab"}
@@ -145,9 +147,10 @@ def _mixed(itinerary: dict[str, Any], origin: Point, destination: Point, road_mo
 
     out = []
     for mode in road_modes:
-        kms = road_km([s[2] for s in stops], destination, mode)
+        *kms, direct_km = road_km([s[2] for s in stops] + [origin], destination, mode)
         options = [(before[i] + t + road_min(km, mode), (i, name, pt, t, into), km)
-                   for (i, name, pt, t, into), km in zip(stops, kms) if km >= MIN_EGRESS_KM]
+                   for (i, name, pt, t, into), km in zip(stops, kms)
+                   if MIN_EGRESS_KM <= km <= MAX_EGRESS_SHARE * direct_km]
         if not options:
             continue
         score, (i, name, _pt, t, into), km = min(options, key=lambda o: o[0])
