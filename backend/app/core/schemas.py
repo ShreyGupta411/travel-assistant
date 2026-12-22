@@ -90,6 +90,12 @@ class Leg(BaseModel):
     cost: Range = Range(low=0, high=0)      # per vehicle (shared modes) or per person (transit)
     comfort: float = 1.0
     heuristic: bool = False                  # True when the leg shape is assumed, not routed
+    # Set when the leg comes from a timetable router (OpenTripPlanner): the scheduled in-vehicle
+    # or walking minutes, the line, and the boarding and alighting stops.
+    scheduled_min: Optional[float] = None
+    line: Optional[str] = None
+    from_name: Optional[str] = None
+    to_name: Optional[str] = None
 
 
 class Candidate(BaseModel):

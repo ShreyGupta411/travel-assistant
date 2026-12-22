@@ -1,0 +1,14 @@
+# Secrets and local environments
+.env
+backend/.venv/
+__pycache__/
+.DS_Store
+
+# Large generated routing data (rebuilt from infra/osm/fetch.sh and infra/osrm/prepare.sh)
+infra/osm/*.osm.pbf
+infra/osrm/data/
+infra/otp/data/*
+!infra/otp/data/*.json
+
+# Place-name index for fuzzy search (rebuilt from infra/geocoder/export_names.sh)
+infra/geocoder/names.tsv

@@ -43,7 +43,7 @@ def plan(req: TripRequest, env: Envelope, *, now: datetime | None = None,
     reg.check_agent_call(inner, "comfort-agent")
     enriched = []
     for c in cands:
-        c = c.model_copy(update={"provenance": [route_prov]})
+        c = c.model_copy(update={"provenance": c.provenance or [route_prov]})
         enriched.append(estimates.enrich(c, ctx, data, req.group_size, base_comfort))
     enriched = [c for c in enriched if not ranking.is_baseline_itself(c, req.baseline)]
     survivors = [c for c in enriched if ranking.optimistic_ok(c, req.limits)]

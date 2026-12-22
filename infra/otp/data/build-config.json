@@ -1,0 +1,11 @@
+{
+  "transitServiceStart": "-P1M",
+  "transitServiceEnd": "P1Y",
+  "osm": [
+    { "source": "delhi-ncr.osm.pbf", "timeZone": "Asia/Kolkata" }
+  ],
+  "transitFeeds": [
+    { "type": "gtfs", "feedId": "DMRC", "source": "dmrc-gtfs.zip" },
+    { "type": "gtfs", "feedId": "DTC", "source": "dtc-gtfs.zip" }
+  ]
+}
