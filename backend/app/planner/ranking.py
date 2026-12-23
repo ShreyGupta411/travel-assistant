@@ -66,7 +66,18 @@ def dominates(a: Candidate, b: Candidate) -> bool:
 
 
 def pareto(cands: list[Candidate]) -> list[Candidate]:
-    return [c for c in cands if not any(dominates(o, c) for o in cands if o is not c)]
+    """The options no other *kept* option beats. Ties make "beats" non-transitive: A can beat B and B
+    beat C while A does not beat C. An option that is itself beaten therefore removes nothing,
+    or C would vanish with nothing shown that is better. The result does not depend on input order."""
+    kept: list[Candidate] = []
+    left = list(cands)
+    while left:
+        best = [c for c in left if not any(dominates(o, c) for o in left if o is not c)]
+        if not best:            # they beat each other in a circle: none is clearly worse
+            best = left
+        kept += best
+        left = [c for c in left if not any(c is k or dominates(k, c) for k in best)]
+    return [c for c in cands if any(c is k for k in kept)]
 
 
 def sort_key(c: Candidate, limits: Limits) -> float:

@@ -29,6 +29,11 @@ def leg_time(leg: Leg, ctx: TripContext, data: dict[str, Any]) -> Range:
         t = km / sp["bus"][slot] * 60
         s = sp["road_spread"][slot]
         base = Range(low=t * (1 - s), high=t * (1 + s))
+    elif leg.traffic_min is not None:
+        # The low end credits two-wheelers for filtering through queues, as the static estimate does.
+        t, s = leg.traffic_min, sp["traffic_spread"]
+        filtering = sp["twowheeler_factor"][slot] if leg.mode == Mode.bike_taxi else 1
+        base = Range(low=t / filtering * (1 - s), high=t * (1 + s))
     else:
         speed = sp["road"][slot]
         if leg.mode == Mode.bike_taxi:
@@ -126,6 +131,15 @@ def trip_comfort(legs: list[Leg]) -> float:
 
 
 # ---------- whole candidate ----------
+def _time_source(legs: list[Leg]) -> str:
+    """Where the times came from, besides any traffic service (which has its own provenance)."""
+    if any(l.scheduled_min is not None for l in legs):
+        return "timetables (OpenTripPlanner) + static waits"
+    if all(l.traffic_min is not None for l in legs):
+        return "static waits"
+    return "static speed profiles"
+
+
 def enrich(c: Candidate, ctx: TripContext, data: dict[str, Any], group_size: int,
            base_comfort: dict[str, float] | None = None) -> Candidate:
     base_comfort = base_comfort or {}
@@ -160,7 +174,6 @@ def enrich(c: Candidate, ctx: TripContext, data: dict[str, Any], group_size: int
         "provenance": c.provenance + [
             Provenance(source=data["fares"]["source"], confidence="inferred",
                        as_of=data["meta"]["effective_date"]),
-            Provenance(source="timetables (OpenTripPlanner) + static waits" if any(
-                l.scheduled_min is not None for l in legs) else "static speed profiles", confidence="inferred"),
+            Provenance(source=_time_source(legs), confidence="inferred"),
         ],
     })

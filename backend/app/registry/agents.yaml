@@ -34,6 +34,15 @@ agents:
     budget: { max_llm_tokens_per_call: 0 }
     fallback: fare-agent-static
 
+  traffic-agent:
+    version: 0.1.0
+    capabilities: [road_time_with_traffic]
+    tools: [tomtom_routing]      # results must not be stored (TomTom terms, clause 11.4)
+    data_access: {}
+    allowed_callers: [planner]
+    budget: { max_llm_tokens_per_call: 0 }
+    fallback: route-agent-static
+
   comfort-agent:
     version: 0.1.0
     capabilities: [comfort_score]

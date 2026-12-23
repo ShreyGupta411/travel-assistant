@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from pydantic import BaseModel, Field
 
@@ -83,6 +83,13 @@ class Provenance(BaseModel):
     as_of: Optional[str] = None
 
 
+class RoadTime(NamedTuple):
+    """A road trip timed by a traffic service."""
+    minutes: float
+    km: float
+    kind: str                                # "live" or "typical" traffic
+
+
 class Leg(BaseModel):
     mode: Mode
     distance_km: float
@@ -96,6 +103,13 @@ class Leg(BaseModel):
     line: Optional[str] = None
     from_name: Optional[str] = None
     to_name: Optional[str] = None
+    # Where the leg begins and ends: for traffic times, and for map links in the app. A missing name
+    # with a point means the trip's own origin or destination.
+    start: Optional[Point] = None
+    end: Optional[Point] = None
+    # Set by the traffic agent: minutes on the road, and whether they rest on "live" or "typical" traffic.
+    traffic_min: Optional[float] = None
+    traffic: Optional[str] = None
 
 
 class Candidate(BaseModel):
@@ -120,6 +134,7 @@ class PlanResponse(BaseModel):
     request_id: str
     data_mode: str
     notice: Optional[str] = None
+    attribution: Optional[str] = None        # must be shown whenever it is set
     vetoed_modes: list[Mode] = []
     options: list[PlanOption] = []
     closest_misses: list[PlanOption] = []

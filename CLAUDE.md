@@ -48,8 +48,8 @@ mail reader, compliance, decisions): @docs/concept.md
 Built and tested:
 - `backend/`: staged planner (context → candidates → static estimates → optimistic pruning → Pareto ranking
   → trade-off text), weather and time vetoes, group cost split, arrive-by leave-by times, closest misses,
-  registry enforcement. 23 pytest tests pass.
-- `mobile/`: Flutter trip form and results screen. Not yet compiled anywhere: first build happens on the Mac.
+  registry enforcement. 60 pytest tests pass.
+- `mobile/`: Flutter trip form, place search and results screen (each step names its stop, minutes and distance, with a map link).
 - `infra/`: docker-compose with profiles (`routing`, `transit`), DB schema with RLS, OSRM prepare script.
 
 Known gaps:
@@ -62,11 +62,19 @@ Known gaps:
   journey across interchanges. If OTP is unset or down, the heuristic metro and bus legs are used.
   DMRC timetables date from 2023 (calendar extended by us); NCRTC Rapid Rail is not loaded.
   Mixed journeys: metro part of the way, then bike taxi, auto or cab from the station along the line that
-  gives the lowest rough time (pessimistic road speed); built in `transit._mixed`, priced like any candidate.
+  gives the lowest rough time (pessimistic road speed); built in `transit._exits`, priced like any candidate.
+  With traffic on, stations are grouped into corridors (OSRM routes to the destination sharing 60%+ of the road) and
+  the best station of up to 3 corridors is timed by TomTom. The other stations are estimated at their corridor's speed,
+  and only the best estimate is timed too, if it looks 2+ min quicker (`transit._pick_with_traffic`).
   With wide placeholder road ranges, the tie rule often ranks these (and direct bike taxi) below all-metro.
 - Place search (`app/places.py`, `GET /v1/places/search`): saved places, then metro stations and bus stops
   from OTP, then a self-hosted Nominatim (compose profile `geocoding`, `GEOCODER_URL`) on the same NCR extract.
-- Not built: disruption overlay (stage 3), live refinement (stage 4), relaxed retries, mail reader,
+- Traffic times (stage 4, `app/agents/traffic.py`): TomTom times for the road legs of the best 5 candidates, about
+  8 requests per search including the exit choice above. Off unless `DATA_MODE=hybrid` and `TOMTOM_API_KEY` are both set; automated tests use fake
+  responses only (`TOMTOM_URL` can point at a fake server). Do not switch it on until the user says so.
+  Requests are paced to TomTom's 5 per second per key (`traffic._Pace`, per process) and a 429 is retried once.
+  TomTom's terms forbid storing results: never cache, log or save them. Failures fall back to static estimates.
+- Not built: disruption overlay (stage 3), relaxed retries, mail reader,
   user accounts and DB access layer, LLM gateway, cold-start travel-time defaults beyond the YAML.
 
 ## Suggested next steps
@@ -82,5 +90,6 @@ Known gaps:
 
 - Run backend tests: `cd backend && pytest -q`. Keep ranking deterministic and covered by tests.
 - Ranking ties: ranges count as tied only when they overlap by at least half of the narrower range.
+  An option that is itself beaten never removes another (`ranking.pareto`).
 - Every agent output carries provenance (source, confidence: live | cached | inferred, as_of).
 - New agents must be added to agents.yaml before they can be called.

@@ -1,3 +1,4 @@
+import itertools
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -100,3 +101,27 @@ def test_api_endpoint():
     resp = client.post("/v1/plan", json=body, headers={"X-User-Id": "u-1"})
     assert resp.status_code == 200
     assert "options" in resp.json()
+
+
+def _option(id, time, cost, comfort):
+    return Candidate(id=id, label=id, legs=[], time_min=Range(low=time[0], high=time[1]),
+                     cost_per_person=Range(low=cost[0], high=cost[1]), comfort=comfort)
+
+
+def test_a_beaten_option_does_not_remove_others():
+    # DLF Galleria -> Noida Sector 18: metro beats metro + auto, which beats metro + bike, but metro
+    # does not beat metro + bike, which is clearly faster.
+    metro = _option("metro", (99, 130), (64, 64), 0.68)
+    metro_auto = _option("metro_auto", (86, 121), (91, 97), 0.69)
+    metro_bike = _option("metro_bike", (76, 106), (179, 240), 0.61)
+    assert ranking.dominates(metro, metro_auto) and ranking.dominates(metro_auto, metro_bike)
+    assert not ranking.dominates(metro, metro_bike)
+    for order in itertools.permutations([metro, metro_auto, metro_bike]):
+        assert {c.id for c in ranking.pareto(list(order))} == {"metro", "metro_bike"}
+
+
+def test_options_beating_each_other_in_a_circle_are_all_kept(monkeypatch):
+    a, b, c = (_option(i, (10, 20), (10, 20), 0.5) for i in "abc")
+    beats = {("a", "b"), ("b", "c"), ("c", "a")}
+    monkeypatch.setattr(ranking, "dominates", lambda x, y: (x.id, y.id) in beats)
+    assert [x.id for x in ranking.pareto([a, b, c])] == ["a", "b", "c"]

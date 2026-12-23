@@ -19,6 +19,7 @@ time_slots:
 speeds:
   road:            { morning_peak: 18, evening_peak: 16, offpeak: 26, night: 38 }
   road_spread:     { morning_peak: 0.30, evening_peak: 0.30, offpeak: 0.15, night: 0.10 }
+  traffic_spread: 0.10     # +/- range around a TomTom travel time
   twowheeler_factor: { morning_peak: 1.3, evening_peak: 1.3, offpeak: 1.15, night: 1.05 }
   bus:             { morning_peak: 13, evening_peak: 12, offpeak: 18, night: 24 }
   metro: 32

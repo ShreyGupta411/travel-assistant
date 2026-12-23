@@ -110,11 +110,12 @@ class _TripRequestScreenState extends State<TripRequestScreen> {
       setState(() {});
       return;
     }
+    final from = _from!.name, to = _to!.name;
     setState(() => _busy = true);
     try {
       final result = await _api.plan(req);
       if (!mounted) return;
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => ResultsScreen(result: result)));
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => ResultsScreen(result: result, origin: from, destination: to)));
     } catch (e) {
       setState(() => _formError = 'Request failed: $e');
     } finally {

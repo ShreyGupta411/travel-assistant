@@ -31,10 +31,27 @@ class TripLeg {
   final String mode;
   final double distanceKm;
   final bool heuristic;
-  const TripLeg(this.mode, this.distanceKm, this.heuristic);
+  final String? traffic; // "live" or "typical" when the time comes from a traffic service
+  final ValueRange? timeMin; // includes waiting for the vehicle
+  final String? line; // e.g. "Yellow line"
+  final String? fromName; // stop names; null at the trip's own origin or destination
+  final String? toName;
+  final double? endLat; // where the leg ends, for a map link
+  final double? endLng;
+  const TripLeg(this.mode, this.distanceKm, this.heuristic,
+      {this.traffic, this.timeMin, this.line, this.fromName, this.toName, this.endLat, this.endLng});
 
   factory TripLeg.fromJson(Map<String, dynamic> j) => TripLeg(
-      j['mode'] as String, (j['distance_km'] as num).toDouble(), j['heuristic'] as bool? ?? false);
+      j['mode'] as String, (j['distance_km'] as num).toDouble(), j['heuristic'] as bool? ?? false,
+      traffic: j['traffic'] as String?,
+      timeMin: j['time_min'] == null ? null : ValueRange.fromJson(j['time_min'] as Map<String, dynamic>),
+      line: j['line'] as String?,
+      fromName: j['from_name'] as String?,
+      toName: j['to_name'] as String?,
+      endLat: (j['end']?['lat'] as num?)?.toDouble(),
+      endLng: (j['end']?['lng'] as num?)?.toDouble());
+
+  bool get isRoad => mode == 'cab' || mode == 'auto' || mode == 'bike_taxi';
 }
 
 class TripOption {
@@ -70,14 +87,57 @@ class TripOption {
   }
 }
 
+/// One leg as the traveller reads it, e.g. "Walk 1.4 km to IFFCO Chowk for 17–20 min". The place where
+/// it ends is kept apart so the app can make it a map link.
+class TripStep {
+  final TripLeg leg;
+  final String before;
+  final String? place;
+  final String after;
+  final String note; // what the minutes rest on; may be empty
+  const TripStep(this.leg, this.before, this.place, this.after, this.note);
+
+  String get text => '$before${place ?? ''}$after';
+  bool get hasMap => place != null && leg.endLat != null && leg.endLng != null;
+}
+
+/// Steps for a route. The ends of the trip take the names the traveller picked. Road legs always say
+/// where to board; other legs only when it is not where the previous step ended.
+List<TripStep> stepsFor(List<TripLeg> legs, {required String origin, required String destination}) {
+  final steps = <TripStep>[];
+  String? previousEnd;
+  for (var i = 0; i < legs.length; i++) {
+    final l = legs[i];
+    final from = l.fromName ?? (i == 0 ? origin : previousEnd);
+    final to = l.toName ?? (i == legs.length - 1 ? destination : null);
+    final mode = l.mode.replaceAll('_', ' ');
+    final sayFrom = from != null && (l.isRoad || (i > 0 && from != previousEnd));
+    final before = '${mode[0].toUpperCase()}${mode.substring(1)}'
+        '${l.line == null ? '' : ' (${l.line})'}'
+        ' ${l.distanceKm.toStringAsFixed(1)} km${l.heuristic ? ' (est.)' : ''}'
+        '${sayFrom ? ' from $from' : ''}'
+        '${to == null ? '' : ' to '}';
+    final after = l.timeMin == null ? '' : ' for ${l.timeMin!.format(suffix: ' min')}';
+    final note = [
+      if (l.timeMin != null && l.mode != 'walk') 'includes waiting',
+      if (l.traffic != null) '${l.traffic} traffic',
+    ].join(' · ');
+    steps.add(TripStep(l, before, to, after, note));
+    previousEnd = to;
+  }
+  return steps;
+}
+
 class PlanResult {
   final String? notice;
   final List<String> vetoedModes;
   final List<TripOption> options;
   final List<TripOption> closestMisses;
   final String? failedLimit;
+  final String? attribution; // data credit that must be shown when set
 
-  const PlanResult(this.notice, this.vetoedModes, this.options, this.closestMisses, this.failedLimit);
+  const PlanResult(this.notice, this.vetoedModes, this.options, this.closestMisses, this.failedLimit,
+      {this.attribution});
 
   factory PlanResult.fromJson(Map<String, dynamic> j) => PlanResult(
         j['notice'] as String?,
@@ -85,5 +145,6 @@ class PlanResult {
         (j['options'] as List).map((o) => TripOption.fromJson(o as Map<String, dynamic>)).toList(),
         (j['closest_misses'] as List).map((o) => TripOption.fromJson(o as Map<String, dynamic>)).toList(),
         j['failed_limit'] as String?,
+        attribution: j['attribution'] as String?,
       );
 }
