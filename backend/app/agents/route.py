@@ -7,7 +7,8 @@ is unset, down or finds nothing, they fall back to a heuristic shape marked heur
 from __future__ import annotations
 
 import math
-from typing import Any
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Optional
 
 import httpx
 
@@ -75,6 +76,27 @@ def road_distances_km(points: list[Point], to: Point, data: dict[str, Any], prof
         return fallback
 
 
+def road_paths(points: list[Point], to: Point) -> list[dict[tuple[int, int], float] | None]:
+    """The car route from each point as road segments and their lengths, to see which points share
+    a road. None for a point OSRM cannot route."""
+    url = _osrm_url("car")
+    if not url or not points:
+        return [None] * len(points)
+
+    def one(p: Point) -> dict[tuple[int, int], float] | None:
+        try:
+            r = client.get(f"{url}/route/v1/car/{p.lng},{p.lat};{to.lng},{to.lat}",
+                           params={"overview": "false", "annotations": "nodes,distance"})
+            r.raise_for_status()
+            a = r.json()["routes"][0]["legs"][0]["annotation"]
+            return dict(zip(zip(a["nodes"], a["nodes"][1:]), a["distance"])) or None
+        except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
+            return None
+
+    with httpx.Client(timeout=1.5) as client, ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(one, points))
+
+
 def rough_road_min(km: float, mode: Mode, ctx: TripContext, data: dict[str, Any]) -> float:
     """Pessimistic road time with waiting, only for choosing where to leave the metro: road times
     vary more than metro times, so a near-tie goes to staying on the train. The estimates agent
@@ -89,9 +111,11 @@ def _leg(mode: Mode, km: float, heuristic: bool = False) -> Leg:
     return Leg(mode=mode, distance_km=round(km, 2), time_min=ZERO, heuristic=heuristic)
 
 
-def candidates(req: TripRequest, ctx: TripContext, data: dict[str, Any]) -> tuple[list[Candidate], Provenance]:
+def candidates(req: TripRequest, ctx: TripContext, data: dict[str, Any],
+               exit_times: Optional[transit.ExitTimes] = None) -> tuple[list[Candidate], Provenance]:
     """Returns the candidates (each with its own distance provenance) and the car-distance
-    provenance, which also sizes the heuristic metro and bus legs."""
+    provenance, which also sizes the heuristic metro and bus legs. exit_times, when given, times
+    road trips from a few metro stations with traffic, to choose where to leave the metro."""
     allowed = lambda m: m not in ctx.excluded  # noqa: E731
     dist: dict[str, tuple[float, Provenance]] = {}
 
@@ -106,12 +130,14 @@ def candidates(req: TripRequest, ctx: TripContext, data: dict[str, Any]) -> tupl
     for mode, label in [(Mode.cab, "Cab"), (Mode.auto, "Auto"), (Mode.bike_taxi, "Bike taxi")]:
         if allowed(mode):
             mkm, mprov = by_profile(PROFILE_FOR_MODE[mode])
-            out.append(Candidate(id=f"{mode.value}_direct", label=label, legs=[_leg(mode, mkm)],
+            leg = _leg(mode, mkm).model_copy(update={"start": req.origin, "end": req.destination})
+            out.append(Candidate(id=f"{mode.value}_direct", label=label, legs=[leg],
                                  provenance=[mprov]))
 
     if km <= 2.5:
         wkm, wprov = by_profile("foot")
-        out.append(Candidate(id="walk_direct", label="Walk", legs=[_leg(Mode.walk, wkm)],
+        out.append(Candidate(id="walk_direct", label="Walk", legs=[
+            _leg(Mode.walk, wkm).model_copy(update={"start": req.origin, "end": req.destination})],
                              provenance=[wprov]))
 
     arrive_by = req.time_mode == TimeMode.arrive_by and req.time is not None
@@ -121,7 +147,8 @@ def candidates(req: TripRequest, ctx: TripContext, data: dict[str, Any]) -> tupl
         req.origin, req.destination, when, arrive_by,
         allow_metro=allowed(Mode.metro), allow_bus=allowed(Mode.bus), road_modes=road_modes,
         road_km=lambda pts, to, mode: road_distances_km(pts, to, data, PROFILE_FOR_MODE[mode]),
-        road_min=lambda km, mode: rough_road_min(km, mode, ctx, data))
+        road_min=lambda km, mode: rough_road_min(km, mode, ctx, data),
+        road_paths=lambda pts: road_paths(pts, req.destination), exit_times=exit_times)
     if routed:
         out.extend(routed)
     else:

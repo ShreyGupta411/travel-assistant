@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
 
 import httpx
 
 from app.config import settings
-from app.core.schemas import Candidate, Leg, Mode, Point, Provenance, Range
+from app.core.schemas import Candidate, Leg, Mode, Point, Provenance, Range, RoadTime
 
 TIMEOUT_S = 2.5
 MIN_WALK_KM = 0.05            # drop walk legs shorter than this (stepping off at a stop)
@@ -29,6 +29,10 @@ MAX_EGRESS_SHARE = 0.7        # the road leg must be at most this share of the d
                               # or the metro part is not saving any road distance
 VEHICLE_ACCESS_MIN_KM = 2.0   # in a metro + road journey, a walk to the first station longer than this
                               # is replaced by the same road vehicle
+SAME_CORRIDOR = 0.6           # stations whose road routes share at least this much are one corridor
+MAX_CORRIDORS = 3             # corridors compared with traffic times: one request each
+CORRIDOR_MARGIN_MIN = 15      # corridors roughly this much slower than the best are not worth a request
+CHECK_GAIN_MIN = 2            # another station must look this much quicker to be worth one more request
 ROAD_NAMES = {Mode.auto: "Auto", Mode.bike_taxi: "Bike taxi", Mode.cab: "Cab"}
 
 OTP_MODE = {"SUBWAY": Mode.metro, "RAIL": Mode.metro, "TRAM": Mode.metro, "BUS": Mode.bus, "WALK": Mode.walk}
@@ -77,10 +81,17 @@ def _plan(req_from: Point, req_to: Point, when: datetime, arrive_by: bool,
     return body["data"]["plan"]["itineraries"]
 
 
+def _stop_name(name: str) -> Optional[str]:
+    """OTP calls the ends of the trip "Origin" and "Destination"; the app knows their real names."""
+    return None if name in ("Origin", "Destination") else name
+
+
 def _leg(raw: dict[str, Any], mode: Mode) -> Leg:
     return Leg(mode=mode, distance_km=round(raw["distance"] / 1000, 2), time_min=Range(low=0, high=0),
                scheduled_min=round(raw["duration"] / 60, 1), line=_line_name(mode, raw["route"]),
-               from_name=raw["from"]["name"], to_name=raw["to"]["name"])
+               from_name=_stop_name(raw["from"]["name"]), to_name=_stop_name(raw["to"]["name"]),
+               start=Point(lat=raw["from"]["lat"], lng=raw["from"]["lon"]),
+               end=Point(lat=raw["to"]["lat"], lng=raw["to"]["lon"]))
 
 
 def _legs(itinerary: dict[str, Any]) -> tuple[list[Leg], Point, Point] | None:
@@ -120,12 +131,35 @@ def _signature(legs: list[Leg]) -> str:
 RoadKm = Callable[[list[Point], Point, Mode], list[float]]
 
 
-def _mixed(itinerary: dict[str, Any], origin: Point, destination: Point, road_modes: list[Mode],
-           road_km: RoadKm, road_min: Callable[[float, Mode], float]) -> list[tuple[float, list[Leg]]]:
-    """Metro part of the way, then a road vehicle: for each road mode, the station along the
-    itinerary's metro legs (intermediate stops included) that gives the shortest rough total of
-    scheduled minutes so far plus road minutes from there. Rough times only pick the stop; the
+RoadMin = Callable[[float, Mode], float]
+RoadPath = dict[tuple[int, int], float]      # road segments (map node pairs) to their length
+# (station, minutes until there, rough road minutes from there) for each option -> road times by car.
+ExitTimes = Callable[[list[tuple[Point, float, float]]], list[Optional[RoadTime]]]
+
+
+class _Exit(NamedTuple):
+    """Leaving the metro at one station, for one road mode. Rough times only choose the station; the
     estimates agent prices and times the result like any other candidate."""
+    score: float          # rough minutes for the whole trip
+    ride_min: float       # scheduled minutes until the station
+    itinerary: int
+    leg: int
+    name: str
+    point: Point
+    into_min: float       # minutes and km into the metro leg where the station lies
+    into_km: float
+    road_km: float
+    access_km: Optional[float]     # road vehicle to the first station, when the walk there is long
+
+    @property
+    def key(self) -> tuple[int, int, str]:
+        return self.itinerary, self.leg, self.name
+
+
+def _exits(index: int, itinerary: dict[str, Any], origin: Point, destination: Point, mode: Mode,
+           road_km: RoadKm, road_min: RoadMin) -> list[_Exit]:
+    """Every station along the itinerary's metro legs (intermediate stops included) where changing
+    to the road mode makes sense."""
     raw_legs = itinerary["legs"]
     if any(OTP_MODE.get(r["mode"]) is None for r in raw_legs):
         return []
@@ -141,40 +175,101 @@ def _mixed(itinerary: dict[str, Any], origin: Point, destination: Point, road_mo
     if not stops:
         return []
     before = [sum(r["duration"] for r in raw_legs[:i]) / 60 for i in range(len(raw_legs))]
-    first = raw_legs[0]
-    long_access = OTP_MODE[first["mode"]] == Mode.walk and first["distance"] / 1000 > VEHICLE_ACCESS_MIN_KM
-    board = Point(lat=first["to"]["lat"], lng=first["to"]["lon"])
+    *kms, direct_km = road_km([s[2] for s in stops] + [origin], destination, mode)
 
-    out = []
-    for mode in road_modes:
-        *kms, direct_km = road_km([s[2] for s in stops] + [origin], destination, mode)
-        options = [(before[i] + t + road_min(km, mode), (i, name, pt, t, into), km)
-                   for (i, name, pt, t, into), km in zip(stops, kms)
-                   if MIN_EGRESS_KM <= km <= MAX_EGRESS_SHARE * direct_km]
-        if not options:
-            continue
-        score, (i, name, _pt, t, into), km = min(options, key=lambda o: o[0])
-        legs = [_leg(r, OTP_MODE[r["mode"]]) for r in raw_legs[:i]
-                if not (OTP_MODE[r["mode"]] == Mode.walk and r["distance"] / 1000 < MIN_WALK_KM)]
-        metro = _leg(raw_legs[i], Mode.metro).model_copy(update={
-            "to_name": name, "scheduled_min": round(t, 1), "distance_km": round(into, 2)})
-        legs += [metro, Leg(mode=mode, distance_km=round(km, 2), time_min=Range(low=0, high=0), from_name=name)]
-        if long_access and legs[0].mode == Mode.walk:
-            access_km = road_km([origin], board, mode)[0]
-            score += road_min(access_km, mode) - first["duration"] / 60
-            legs[0] = Leg(mode=mode, distance_km=round(access_km, 2), time_min=Range(low=0, high=0),
-                          to_name=legs[0].to_name)
-        out.append((score, legs))
-    return out
+    first, access_km, access_extra = raw_legs[0], None, 0.0
+    if OTP_MODE[first["mode"]] == Mode.walk and first["distance"] / 1000 > VEHICLE_ACCESS_MIN_KM:
+        access_km = road_km([origin], Point(lat=first["to"]["lat"], lng=first["to"]["lon"]), mode)[0]
+        access_extra = road_min(access_km, mode) - first["duration"] / 60
+    return [_Exit(before[i] + t + access_extra + road_min(km, mode), before[i] + t + access_extra,
+                  index, i, name, pt, t, into, km, access_km)
+            for (i, name, pt, t, into), km in zip(stops, kms)
+            if MIN_EGRESS_KM <= km <= MAX_EGRESS_SHARE * direct_km]
+
+
+def _mixed_legs(itinerary: dict[str, Any], e: _Exit, origin: Point, destination: Point, mode: Mode) -> list[Leg]:
+    raw_legs = itinerary["legs"]
+    legs = [_leg(r, OTP_MODE[r["mode"]]) for r in raw_legs[:e.leg]
+            if not (OTP_MODE[r["mode"]] == Mode.walk and r["distance"] / 1000 < MIN_WALK_KM)]
+    legs.append(_leg(raw_legs[e.leg], Mode.metro).model_copy(update={
+        "to_name": e.name, "end": e.point, "scheduled_min": round(e.into_min, 1), "distance_km": round(e.into_km, 2)}))
+    legs.append(Leg(mode=mode, distance_km=round(e.road_km, 2), time_min=Range(low=0, high=0),
+                    from_name=e.name, start=e.point, end=destination))
+    if e.access_km is not None:
+        board = raw_legs[0]["to"]
+        legs[0] = Leg(mode=mode, distance_km=round(e.access_km, 2), time_min=Range(low=0, high=0),
+                      to_name=legs[0].to_name, start=origin, end=Point(lat=board["lat"], lng=board["lon"]))
+    return legs
+
+
+def _shared(a: RoadPath, b: RoadPath) -> float:
+    """Share of the longer route that both routes run along."""
+    longer = max(sum(a.values()), sum(b.values()))
+    return sum(d for seg, d in a.items() if seg in b) / longer if longer else 0.0
+
+
+def corridors(exits: list[_Exit], paths: list[Optional[RoadPath]]) -> list[list[tuple[_Exit, RoadPath]]]:
+    """Stations grouped by road corridor, best rough time first in and across groups. Stations whose
+    routes to the destination are mostly the same road meet the same traffic, so timing the first of
+    a group tells the speed for the rest."""
+    groups: list[list[tuple[_Exit, RoadPath]]] = []
+    for e, path in sorted(((e, p) for e, p in zip(exits, paths) if p), key=lambda x: x[0].score):
+        closest = max(groups, key=lambda g: _shared(path, g[0][1]), default=None)
+        if closest and _shared(path, closest[0][1]) >= SAME_CORRIDOR:
+            closest.append((e, path))
+        else:
+            groups.append([(e, path)])
+    return [g for g in groups if g[0][0].score <= groups[0][0][0].score + CORRIDOR_MARGIN_MIN][:MAX_CORRIDORS]
+
+
+def _pick_with_traffic(exits: list[_Exit], road_paths: Callable[[list[Point]], list[Optional[RoadPath]]],
+                       exit_times: ExitTimes) -> Optional[tuple[_Exit, RoadTime]]:
+    """The quickest station by traffic times, in two rounds: time one station per corridor, estimate
+    the others at their corridor's speed for free, then time only the best estimate if it looks
+    clearly quicker. A station is only ever chosen on a real time, never on an estimate.
+    None (keep the rough choice) when there is nothing to compare, or when the roughly best station
+    could not be timed."""
+    nearest: dict[str, _Exit] = {}          # a station on several itineraries counts once
+    for e in exits:
+        if e.name not in nearest or e.score < nearest[e.name].score:
+            nearest[e.name] = e
+    stations = list(nearest.values())
+    if len(stations) < 2:
+        return None
+    groups = corridors(stations, road_paths([e.point for e in stations]))
+    if not groups:
+        return None
+
+    def ask(options: list[_Exit]) -> list[Optional[RoadTime]]:
+        return exit_times([(e.point, e.ride_min, e.score - e.ride_min) for e in options])
+
+    def total(choice: tuple[_Exit, RoadTime]) -> float:
+        return choice[0].ride_min + choice[1].minutes
+
+    times = ask([g[0][0] for g in groups])
+    if times[0] is None:
+        return None
+    best = min(((g[0][0], t) for g, t in zip(groups, times) if t), key=total)
+    estimates = [(e.ride_min + t.minutes * sum(path.values()) / sum(g[0][1].values()), e)
+                 for g, t in zip(groups, times) if t for e, path in g[1:]]
+    if estimates:
+        estimated, e = min(estimates, key=lambda x: x[0])
+        if estimated <= total(best) - CHECK_GAIN_MIN and (t := ask([e])[0]):
+            best = min(best, (e, t), key=total)
+    return best
 
 
 def candidates(origin: Point, destination: Point, when: datetime, arrive_by: bool,
                allow_metro: bool, allow_bus: bool, road_modes: list[Mode],
-               road_km: RoadKm, road_min: Callable[[float, Mode], float]) -> Optional[list[Candidate]]:
+               road_km: RoadKm, road_min: RoadMin,
+               road_paths: Optional[Callable[[list[Point]], list[Optional[RoadPath]]]] = None,
+               exit_times: Optional[ExitTimes] = None) -> Optional[list[Candidate]]:
     """Up to three transit journeys, a bus-only journey when the first set has none, an auto-access
     variant of the best metro journey, and metro + road-vehicle journeys (one per allowed road
     mode). None when OTP is not configured or fails. road_km(points, to, mode) gives road
-    distances from many points to one; road_min(km, mode) a rough road time for choosing stops."""
+    distances from many points to one; road_min(km, mode) a rough road time for choosing stops.
+    With road_paths (routes from stations to the destination) and exit_times (traffic times from a
+    few of them), the station where a mixed journey leaves the metro is chosen with traffic."""
     allow_auto = Mode.auto in road_modes
     if not settings.otp_url or not (allow_metro or allow_bus):
         return None
@@ -208,29 +303,42 @@ def candidates(origin: Point, destination: Point, when: datetime, arrive_by: boo
             variant = list(legs)
             if variant[0].mode == Mode.walk and variant[0].distance_km > AUTO_ACCESS_MIN_KM:
                 variant[0] = Leg(mode=Mode.auto, distance_km=round(road_km([origin], board, Mode.auto)[0], 2),
-                                 time_min=Range(low=0, high=0), to_name=legs[0].to_name)
+                                 time_min=Range(low=0, high=0), to_name=legs[0].to_name,
+                                 start=origin, end=board)
             if variant[-1].mode == Mode.walk and variant[-1].distance_km > AUTO_ACCESS_MIN_KM:
                 variant[-1] = Leg(mode=Mode.auto, distance_km=round(road_km([alight], destination, Mode.auto)[0], 2),
-                                  time_min=Range(low=0, high=0), from_name=legs[-1].from_name)
+                                  time_min=Range(low=0, high=0), from_name=legs[-1].from_name,
+                                  start=alight, end=destination)
             if variant != legs:
                 seen.add("auto")
                 out.append(Candidate(id="transit_auto", label=_label(variant), legs=variant, provenance=[prov]))
 
-    # Metro then a road vehicle: per road mode, the best exit over every journey that uses the metro.
-    if road_modes:
-        best: dict[Mode, tuple[float, list[Leg]]] = {}
-        for it in found:
+    # Metro then a road vehicle, one journey per road mode. The station is the best by rough time over
+    # every metro journey; with traffic times available, the best by those (see _pick_with_traffic).
+    exits: dict[Mode, list[_Exit]] = {}
+    for mode in road_modes:
+        exits[mode] = []
+        for n, it in enumerate(found):
             if not has_metro(it) or not _legs(it):
                 continue
             try:
-                for score, legs in _mixed(it, origin, destination, road_modes, road_km, road_min):
-                    mode = legs[-1].mode
-                    if mode not in best or score < best[mode][0]:
-                        best[mode] = (score, legs)
+                exits[mode] += _exits(n, it, origin, destination, mode, road_km, road_min)
             except (KeyError, TypeError, ValueError):
                 continue  # mixed journeys are extras: the plain transit ones still stand
-        for mode in road_modes:
-            if mode in best:
-                legs = best[mode][1]
-                out.append(Candidate(id=f"mixed_{mode.value}", label=_label(legs), legs=legs, provenance=[prov]))
+    # Corridors are compared by car: a two-wheeler uses the same roads, and one set of requests serves all.
+    compare = next((m for m in (Mode.cab, Mode.auto, Mode.bike_taxi) if exits.get(m)), None)
+    picked = None
+    if compare and road_paths and exit_times:
+        picked = _pick_with_traffic(exits[compare], road_paths, exit_times)
+    for mode in road_modes:
+        if not exits[mode]:
+            continue
+        e = min(exits[mode], key=lambda x: x.score)
+        same = next((x for x in exits[mode] if picked and x.key == picked[0].key), None)
+        legs = _mixed_legs(found[(same or e).itinerary], same or e, origin, destination, mode)
+        if same and mode in (Mode.cab, Mode.auto):
+            t = picked[1]           # already timed by car; the traffic agent need not ask again
+            legs[-1] = legs[-1].model_copy(update={
+                "traffic_min": round(t.minutes, 1), "traffic": t.kind, "distance_km": round(t.km, 2)})
+        out.append(Candidate(id=f"mixed_{mode.value}", label=_label(legs), legs=legs, provenance=[prov]))
     return out
